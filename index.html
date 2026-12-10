@@ -7,14 +7,15 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <style>
     html, body, #map { height: 100%; margin: 0; }
-    #error {
+    #error, #notice {
       display: none;
       position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
       z-index: 1000; max-width: 90%;
       padding: 8px 12px; border-radius: 6px;
-      background: #fdecea; color: #8a1c13; border: 1px solid #f5c2bd;
       font: 14px system-ui, sans-serif;
     }
+    #error { background: #fdecea; color: #8a1c13; border: 1px solid #f5c2bd; }
+    #notice { background: #e8f5e9; color: #1b5e20; border: 1px solid #b9dfbb; }
     .pin-form { font: 14px system-ui, sans-serif; display: grid; gap: 6px; min-width: 160px; }
     .pin-form input, .pin-form select, .pin-form button { font: inherit; padding: 4px; }
     .pin-label {
@@ -28,6 +29,7 @@
 <body>
   <div id="map"></div>
   <div id="error" role="alert"></div>
+  <div id="notice" role="status"></div>
   <script>
     const SUPABASE_URL = 'https://egnmcxzaxypkuwbccvjv.supabase.co';
     const SUPABASE_KEY = 'sb_publishable_lC_8DH_rLQ4hlcNH58FQIQ_NKZIHFhh';
@@ -49,6 +51,15 @@
     function clearError() {
       errorBox.textContent = '';
       errorBox.style.display = 'none';
+    }
+
+    const noticeBox = document.getElementById('notice');
+    let noticeTimer;
+    function showNotice(message) {
+      noticeBox.textContent = message;
+      noticeBox.style.display = 'block';
+      clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(() => { noticeBox.style.display = 'none'; }, 3000);
     }
 
     function label(pin) {
@@ -119,6 +130,7 @@
         }
         map.closePopup(popup);
         addMarker(pin);
+        showNotice('Pin saved');
       });
     });
 
