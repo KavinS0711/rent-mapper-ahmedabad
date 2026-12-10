@@ -14,16 +14,4 @@ alter table public.pins enable row level security;
 revoke all on table public.pins from anon, authenticated;
 grant select, insert on table public.pins to anon;
 
--- Anyone using the publishable key can read every pin.
-create policy "anon can read pins"
-  on public.pins
-  for select
-  to anon
-  using (true);
-
--- Anyone using the publishable key can add a pin; the table's check constraints validate the values.
-create policy "anon can add pins"
-  on public.pins
-  for insert
-  to anon
-  with check (true);
+-- Policies live in policies.sql: run it after this file.
