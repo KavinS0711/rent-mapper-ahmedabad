@@ -8,11 +8,8 @@
   <style>
     html, body, #map { height: 100%; margin: 0; }
     #map { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-    .area-stats { font: 14px system-ui, sans-serif; }
-    .area-stats table { border-collapse: collapse; margin: 6px 0; }
-    .area-stats th, .area-stats td { padding: 2px 8px; text-align: right; }
-    .area-stats th:first-child, .area-stats td:first-child { text-align: left; }
-    .area-stats .note { color: #666; font-size: 12px; margin: 0; }
+    #map input, #map select { -webkit-user-select: text; user-select: text; }
+
     #error, #notice {
       display: none;
       position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
@@ -22,12 +19,53 @@
     }
     #error { background: #fdecea; color: #8a1c13; border: 1px solid #f5c2bd; }
     #notice { background: #e8f5e9; color: #1b5e20; border: 1px solid #b9dfbb; }
-    .pin-form { font: 14px system-ui, sans-serif; display: grid; gap: 6px; min-width: 160px; }
+
+    .panel {
+      background: #fff; border-radius: 6px; padding: 6px 8px;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+      font: 13px system-ui, sans-serif;
+    }
+    .panel input, .panel button { font: inherit; }
+
+    .pin-form { font: 14px system-ui, sans-serif; display: grid; gap: 6px; min-width: 170px; }
     .pin-form input, .pin-form select, .pin-form button { font: inherit; padding: 4px; }
+    .rent-field { display: flex; align-items: center; gap: 4px; }
+    .rent-field input { flex: 1; min-width: 0; }
+    .pin-form .range { color: #666; font-size: 12px; }
+
     .pin-label {
       background: #fff; border: 1px solid #555; border-radius: 4px;
       padding: 2px 6px; font: 12px system-ui, sans-serif; white-space: nowrap;
     }
+
+    .area-stats { font: 14px system-ui, sans-serif; }
+    .area-stats table { border-collapse: collapse; margin: 6px 0; }
+    .area-stats th, .area-stats td { padding: 2px 8px; text-align: right; }
+    .area-stats th:first-child, .area-stats td:first-child { text-align: left; }
+    .area-stats .note { color: #666; font-size: 12px; margin: 0; }
+
+    .search-form { display: flex; gap: 4px; }
+    .search-form input { width: 150px; padding: 4px; }
+    .search-form button { padding: 4px 8px; }
+
+    .locate-btn {
+      width: 34px; height: 34px; border: none; background: #fff; cursor: pointer;
+      font-size: 18px; line-height: 34px; padding: 0;
+    }
+
+    .hint { display: flex; align-items: center; gap: 8px; max-width: 220px; }
+    .hint button { border: none; background: none; cursor: pointer; font-size: 16px; padding: 0 2px; color: #555; }
+
+    .filters { max-width: 200px; }
+    .filters summary { cursor: pointer; font-weight: 600; }
+    .filters .beds { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 6px 0; }
+    .filters .rents { display: grid; grid-template-columns: auto 1fr; gap: 4px 6px; align-items: center; }
+    .filters .rents input { width: 90px; padding: 2px 4px; }
+    .filters .count { color: #666; font-size: 12px; margin-top: 6px; }
+
+    .legend div { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+    .legend span.swatch { width: 12px; height: 12px; border-radius: 50%; border: 1px solid #fff; box-shadow: 0 0 0 1px #888; }
+    .legend strong { display: block; margin-bottom: 2px; }
   </style>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -42,6 +80,10 @@
     const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
     const CITY_CENTER = [23.0225, 72.5714]; // Ahmedabad
+    const CITY_VIEWBOX = '72.40,23.20,72.75,22.90'; // west,north,east,south: search stays inside Ahmedabad
+    const RENT_MIN = 1000;
+    const RENT_MAX = 1000000;
+
     const map = L.map('map').setView(CITY_CENTER, 12);
 
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -49,6 +91,7 @@
       attribution: '© OpenStreetMap contributors'
     }).addTo(map);
 
+    // ---- Messages ----
     const errorBox = document.getElementById('error');
     function showError(message) {
       errorBox.textContent = message;
@@ -68,32 +111,196 @@
       noticeTimer = setTimeout(() => { noticeBox.style.display = 'none'; }, 3000);
     }
 
-    function label(pin) {
-      return `₹${Number(pin.rent).toLocaleString('en-IN')} · ${pin.bedrooms} bed`;
+    const rupees = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+
+    // Controls are part of the map, so stop their clicks, scrolls and key presses reaching it.
+    function makeControl(position, build) {
+      const Control = L.Control.extend({
+        onAdd() {
+          const el = build();
+          L.DomEvent.disableClickPropagation(el);
+          L.DomEvent.disableScrollPropagation(el);
+          L.DomEvent.on(el, 'keydown keypress keyup', L.DomEvent.stopPropagation);
+          return el;
+        }
+      });
+      return new Control({ position }).addTo(map);
     }
 
+    // ---- Colour by rent ----
+    const RENT_BANDS = [
+      { below: 15000,    color: '#fde725', label: `Under ${rupees(15000)}` },
+      { below: 30000,    color: '#35b779', label: `${rupees(15000)} – ${rupees(30000)}` },
+      { below: 60000,    color: '#31688e', label: `${rupees(30000)} – ${rupees(60000)}` },
+      { below: Infinity, color: '#440154', label: `${rupees(60000)} and up` }
+    ];
+    const rentColor = (rent) => RENT_BANDS.find((b) => rent < b.below).color;
+
+    makeControl('bottomright', () => {
+      const el = L.DomUtil.create('div', 'panel legend');
+      el.innerHTML = '<strong>Monthly rent</strong>' + RENT_BANDS
+        .map((b) => `<div><span class="swatch" style="background:${b.color}"></span>${b.label}</div>`)
+        .join('');
+      return el;
+    });
+
+    // ---- Pins ----
     const pins = [];
 
-    function addMarker(pin) {
-      pins.push(pin);
-      L.marker([pin.lat, pin.lng])
-        .addTo(map)
-        .bindTooltip(label(pin), { permanent: true, direction: 'top', offset: [-15, -12], className: 'pin-label' });
+    function label(pin) {
+      return `${rupees(pin.rent)} · ${pin.bedrooms} bed`;
     }
 
-    const round3 = (n) => Math.round(n * 1000) / 1000;
+    function addPin(data) {
+      const pin = { lat: Number(data.lat), lng: Number(data.lng), rent: Number(data.rent), bedrooms: Number(data.bedrooms) };
+      pin.marker = L.circleMarker([pin.lat, pin.lng], {
+        radius: 8, color: '#fff', weight: 2, fillColor: rentColor(pin.rent), fillOpacity: 1
+      }).bindTooltip(label(pin), { permanent: true, direction: 'top', offset: [0, -8], className: 'pin-label' });
+      pins.push(pin);
+      applyFilters();
+    }
 
     async function loadPins() {
       const { data, error } = await db.from('pins').select('lat, lng, rent, bedrooms');
       if (error) return showError(`Could not load pins: ${error.message}`);
-      data.forEach(addMarker);
+      data.forEach(addPin);
+    }
+
+    // ---- Filters ----
+    const filters = { beds: new Set([0, 1, 2, 3, 4, 5, 6]), min: null, max: null };
+    let filterCount;
+
+    function applyFilters() {
+      let shown = 0;
+      for (const pin of pins) {
+        const visible = filters.beds.has(pin.bedrooms)
+          && (filters.min === null || pin.rent >= filters.min)
+          && (filters.max === null || pin.rent <= filters.max);
+        if (visible) { shown++; pin.marker.addTo(map); } else { pin.marker.remove(); }
+      }
+      if (filterCount) filterCount.textContent = `Showing ${shown} of ${pins.length} pins`;
+    }
+
+    makeControl('bottomleft', () => {
+      const el = L.DomUtil.create('details', 'panel filters');
+      el.innerHTML = `
+        <summary>Filters</summary>
+        <div class="beds">
+          ${[0, 1, 2, 3, 4, 5, 6].map((n) => `<label><input type="checkbox" value="${n}" checked> ${n} bed</label>`).join('')}
+        </div>
+        <div class="rents">
+          <label for="f-min">Min ₹</label><input id="f-min" type="text" inputmode="numeric" placeholder="any">
+          <label for="f-max">Max ₹</label><input id="f-max" type="text" inputmode="numeric" placeholder="any">
+        </div>
+        <div class="count"></div>`;
+      filterCount = el.querySelector('.count');
+
+      el.querySelectorAll('.beds input').forEach((box) => box.addEventListener('change', () => {
+        box.checked ? filters.beds.add(Number(box.value)) : filters.beds.delete(Number(box.value));
+        applyFilters();
+      }));
+      for (const [id, key] of [['f-min', 'min'], ['f-max', 'max']]) {
+        const input = el.querySelector(`#${id}`);
+        formatRentAsTyped(input);
+        input.addEventListener('input', () => {
+          const value = parseRent(input.value);
+          filters[key] = value || null;
+          applyFilters();
+        });
+      }
+      return el;
+    });
+
+    // ---- Hint ----
+    const HINT_KEY = 'rentMapHintDismissed';
+    if (!localStorage.getItem(HINT_KEY)) {
+      const touch = matchMedia('(pointer: coarse)').matches;
+      const hint = makeControl('bottomleft', () => {
+        const el = L.DomUtil.create('div', 'panel hint');
+        el.innerHTML = `<span>${touch
+          ? 'Tap the map to add your rent · tap and hold to see local medians'
+          : 'Click the map to add your rent · hold or right-click to see local medians'}</span>
+          <button type="button" aria-label="Dismiss hint">×</button>`;
+        el.querySelector('button').addEventListener('click', () => {
+          localStorage.setItem(HINT_KEY, '1');
+          hint.remove();
+        });
+        return el;
+      });
+    }
+
+    // ---- Search a locality ----
+    makeControl('topright', () => {
+      const form = L.DomUtil.create('form', 'panel search-form');
+      form.innerHTML = `
+        <input type="search" name="q" placeholder="Search a locality" aria-label="Search a locality" enterkeyhint="search" required>
+        <button type="submit">Go</button>`;
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        clearError();
+        const button = form.querySelector('button');
+        button.disabled = true;
+        try {
+          const params = new URLSearchParams({
+            q: form.q.value.trim(), format: 'jsonv2', limit: '1',
+            countrycodes: 'in', viewbox: CITY_VIEWBOX, bounded: '1'
+          });
+          const res = await fetch(`https://nominatim.openstreetmap.org/search?${params}`);
+          if (!res.ok) throw new Error(`search service replied ${res.status}`);
+          const [place] = await res.json();
+          if (!place) return showError(`No place called "${form.q.value.trim()}" found in Ahmedabad.`);
+          const [s, n, w, e] = place.boundingbox.map(Number);
+          map.fitBounds([[s, w], [n, e]], { maxZoom: 16 });
+        } catch (err) {
+          showError(`Search failed: ${err.message}`);
+        } finally {
+          button.disabled = false;
+        }
+      });
+      return form;
+    });
+
+    // ---- My location ----
+    let youAreHere = null;
+    makeControl('topleft', () => {
+      const el = L.DomUtil.create('div', 'leaflet-bar');
+      el.innerHTML = '<button type="button" class="locate-btn" title="Show my location" aria-label="Show my location">◎</button>';
+      el.querySelector('button').addEventListener('click', () => {
+        clearError();
+        map.locate({ setView: true, maxZoom: 15 });
+      });
+      return el;
+    });
+    map.on('locationfound', (e) => {
+      if (youAreHere) youAreHere.remove();
+      youAreHere = L.layerGroup([
+        L.circle(e.latlng, { radius: e.accuracy, weight: 1, color: '#1a73e8', fillOpacity: 0.1, interactive: false }),
+        L.circleMarker(e.latlng, { radius: 6, color: '#fff', weight: 2, fillColor: '#1a73e8', fillOpacity: 1, interactive: false })
+      ]).addTo(map);
+    });
+    map.on('locationerror', (e) => showError(`Couldn't find your location: ${e.message}`));
+
+    // ---- Rent entry: number keypad, shown with Indian commas as you type ----
+    const parseRent = (text) => Number(String(text).replace(/\D/g, '')) || 0;
+
+    function formatRentAsTyped(input) {
+      input.addEventListener('input', () => {
+        const caret = input.selectionStart ?? input.value.length;
+        const digitsBeforeCaret = input.value.slice(0, caret).replace(/\D/g, '').length;
+        const digits = input.value.replace(/\D/g, '').replace(/^0+/, '').slice(0, 7);
+        input.value = digits ? Number(digits).toLocaleString('en-IN') : '';
+        let pos = 0;
+        for (let seen = 0; pos < input.value.length && seen < digitsBeforeCaret; pos++) {
+          if (/\d/.test(input.value[pos])) seen++;
+        }
+        input.setSelectionRange(pos, pos);
+      });
     }
 
     // ---- Tap and hold (or right-click): median rent within 1 km ----
     const RADIUS_M = 1000;
     const MIN_PINS = 3;
     const HOLD_MS = 600;
-    const rupees = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 
     function median(values) {
       const s = [...values].sort((a, b) => a - b);
@@ -107,7 +314,7 @@
       for (const pin of pins) {
         if (latlng.distanceTo([pin.lat, pin.lng]) <= RADIUS_M) {
           if (!byBedrooms.has(pin.bedrooms)) byBedrooms.set(pin.bedrooms, []);
-          byBedrooms.get(pin.bedrooms).push(Number(pin.rent));
+          byBedrooms.get(pin.bedrooms).push(pin.rent);
         }
       }
       const rows = [...byBedrooms.entries()]
@@ -121,11 +328,11 @@
         : `<p>Not enough pins nearby to show a median.</p>`;
 
       if (radiusCircle) radiusCircle.remove();
-      radiusCircle = L.circle(latlng, { radius: RADIUS_M, weight: 1, fillOpacity: 0.08 }).addTo(map);
+      radiusCircle = L.circle(latlng, { radius: RADIUS_M, weight: 1, fillOpacity: 0.08, interactive: false }).addTo(map);
 
       L.popup()
         .setLatLng(latlng)
-        .setContent(`<div class="area-stats"><strong>Within 1 km</strong>${body}<p class="note">Groups with fewer than ${MIN_PINS} pins are hidden.</p></div>`)
+        .setContent(`<div class="area-stats"><strong>Within 1 km</strong>${body}<p class="note">Uses all pins, whatever the filters. Groups with fewer than ${MIN_PINS} pins are hidden.</p></div>`)
         .openOn(map)
         .on('remove', () => { if (radiusCircle) { radiusCircle.remove(); radiusCircle = null; } });
     }
@@ -168,6 +375,9 @@
       }
     });
 
+    // ---- Tap to add a pin ----
+    const round3 = (n) => Math.round(n * 1000) / 1000;
+
     map.on('click', (e) => {
       if (suppressClick) { suppressClick = false; return; }
       const pos = e.latlng.wrap();
@@ -177,9 +387,10 @@
       const form = document.createElement('form');
       form.className = 'pin-form';
       form.innerHTML = `
-        <label>Rent (₹ / month)
-          <input name="rent" type="number" min="1" max="9999999" step="1" required>
+        <label>Rent per month
+          <span class="rent-field">₹<input name="rent" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="done" placeholder="25,000" required></span>
         </label>
+        <span class="range">${rupees(RENT_MIN)} – ${rupees(RENT_MAX)}</span>
         <label>Bedrooms
           <select name="bedrooms">
             <option value="0">0 (studio)</option>
@@ -192,6 +403,8 @@
           </select>
         </label>
         <button type="submit">Save</button>`;
+      formatRentAsTyped(form.rent);
+      L.DomEvent.on(form, 'keydown keypress keyup', L.DomEvent.stopPropagation);
 
       const popup = L.popup().setLatLng([lat, lng]).setContent(form).openOn(map);
       form.rent.focus();
@@ -199,13 +412,9 @@
       form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         clearError();
-        const pin = {
-          lat, lng,
-          rent: Number(form.rent.value),
-          bedrooms: Number(form.bedrooms.value)
-        };
-        if (!Number.isInteger(pin.rent) || pin.rent <= 0 || pin.rent >= 10000000) {
-          return showError('Rent must be a whole number between 1 and 9,999,999.');
+        const pin = { lat, lng, rent: parseRent(form.rent.value), bedrooms: Number(form.bedrooms.value) };
+        if (pin.rent < RENT_MIN || pin.rent > RENT_MAX) {
+          return showError(`Rent must be between ${rupees(RENT_MIN)} and ${rupees(RENT_MAX)}.`);
         }
         const button = form.querySelector('button');
         button.disabled = true;
@@ -218,7 +427,7 @@
           return showError(`Could not save pin: ${error.message}`);
         }
         map.closePopup(popup);
-        addMarker(pin);
+        addPin(pin);
         showNotice('Pin saved');
       });
     });
