@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rent Map</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    html, body, #map { height: 100%; margin: 0; }
+    #error {
+      display: none;
+      position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+      z-index: 1000; max-width: 90%;
+      padding: 8px 12px; border-radius: 6px;
+      background: #fdecea; color: #8a1c13; border: 1px solid #f5c2bd;
+      font: 14px system-ui, sans-serif;
+    }
+    .pin-form { font: 14px system-ui, sans-serif; display: grid; gap: 6px; min-width: 160px; }
+    .pin-form input, .pin-form select, .pin-form button { font: inherit; padding: 4px; }
+    .pin-label {
+      background: #fff; border: 1px solid #555; border-radius: 4px;
+      padding: 2px 6px; font: 12px system-ui, sans-serif; white-space: nowrap;
+    }
+  </style>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="error" role="alert"></div>
+  <script>
+    const SUPABASE_URL = 'https://egnmcxzaxypkuwbccvjv.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_lC_8DH_rLQ4hlcNH58FQIQ_NKZIHFhh';
+    const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    const CITY_CENTER = [23.0225, 72.5714]; // Ahmedabad
+    const map = L.map('map').setView(CITY_CENTER, 12);
+
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+
+    const errorBox = document.getElementById('error');
+    function showError(message) {
+      errorBox.textContent = message;
+      errorBox.style.display = 'block';
+    }
+    function clearError() {
+      errorBox.textContent = '';
+      errorBox.style.display = 'none';
+    }
+
+    function label(pin) {
+      return `₹${Number(pin.rent).toLocaleString('en-IN')} · ${pin.bedrooms} bed`;
+    }
+
+    function addMarker(pin) {
+      L.marker([pin.lat, pin.lng])
+        .addTo(map)
+        .bindTooltip(label(pin), { permanent: true, direction: 'top', offset: [-15, -12], className: 'pin-label' });
+    }
+
+    const round3 = (n) => Math.round(n * 1000) / 1000;
+
+    async function loadPins() {
+      const { data, error } = await db.from('pins').select('lat, lng, rent, bedrooms');
+      if (error) return showError(`Could not load pins: ${error.message}`);
+      data.forEach(addMarker);
+    }
+
+    map.on('click', (e) => {
+      const pos = e.latlng.wrap();
+      const lat = round3(pos.lat);
+      const lng = round3(pos.lng);
+
+      const form = document.createElement('form');
+      form.className = 'pin-form';
+      form.innerHTML = `
+        <label>Rent (₹ / month)
+          <input name="rent" type="number" min="1" max="9999999" step="1" required>
+        </label>
+        <label>Bedrooms
+          <select name="bedrooms">
+            <option value="0">0 (studio)</option>
+            <option value="1">1</option>
+            <option value="2" selected>2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+            <option value="6">6</option>
+          </select>
+        </label>
+        <button type="submit">Save</button>`;
+
+      const popup = L.popup().setLatLng([lat, lng]).setContent(form).openOn(map);
+      form.rent.focus();
+
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        clearError();
+        const pin = {
+          lat, lng,
+          rent: Number(form.rent.value),
+          bedrooms: Number(form.bedrooms.value)
+        };
+        if (!Number.isInteger(pin.rent) || pin.rent <= 0 || pin.rent >= 10000000) {
+          return showError('Rent must be a whole number between 1 and 9,999,999.');
+        }
+        const button = form.querySelector('button');
+        button.disabled = true;
+        button.textContent = 'Saving…';
+
+        const { error } = await db.from('pins').insert(pin);
+        if (error) {
+          button.disabled = false;
+          button.textContent = 'Save';
+          return showError(`Could not save pin: ${error.message}`);
+        }
+        map.closePopup(popup);
+        addMarker(pin);
+      });
+    });
+
+    loadPins();
+  </script>
+</body>
+</html>
