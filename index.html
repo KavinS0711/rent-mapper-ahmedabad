@@ -42,6 +42,7 @@
 
     .pin-form { font: 14px system-ui, sans-serif; display: grid; gap: 6px; min-width: 170px; }
     .pin-form input, .pin-form select, .pin-form button { font: inherit; padding: 4px; }
+    .pin-form input, .pin-form select { font-size: 16px; }
     .rent-field { display: flex; align-items: center; gap: 4px; }
     .rent-field input { flex: 1; min-width: 0; }
     .pin-form .range { color: #666; font-size: 12px; }
@@ -67,12 +68,46 @@
     .hint { display: flex; align-items: center; gap: 8px; max-width: 220px; }
     .hint button { border: none; background: none; cursor: pointer; font-size: 16px; padding: 0 2px; color: #555; }
 
-    .filters { max-width: 200px; }
-    .filters summary { cursor: pointer; font-weight: 600; }
-    .filters .beds { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 6px 0; }
-    .filters .rents { display: grid; grid-template-columns: auto 1fr; gap: 4px 6px; align-items: center; }
-    .filters .rents input { width: 90px; padding: 2px 4px; }
-    .filters .count { color: #666; font-size: 12px; margin-top: 6px; }
+    .filters { width: 210px; padding: 0; }
+    .filters summary {
+      cursor: pointer; font-weight: 600; font-size: 15px;
+      min-height: 44px; display: flex; align-items: center; gap: 6px; padding: 0 12px;
+      list-style: none;
+    }
+    .filters summary::-webkit-details-marker { display: none; }
+    .filters summary::before { content: '▸'; transition: transform 0.15s; }
+    .filters[open] summary::before { transform: rotate(90deg); }
+    .filters .active { font-weight: 400; font-size: 12px; color: #fff; background: #1f2937; border-radius: 10px; padding: 1px 7px; }
+    .filters .body { padding: 0 12px 12px; }
+    .filters h2 { font-size: 12px; font-weight: 600; color: #555; text-transform: uppercase; letter-spacing: 0.04em; margin: 4px 0 6px; }
+    .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .pill {
+      min-width: 40px; height: 36px; padding: 0 10px; border-radius: 18px;
+      border: 1px solid #bbb; background: #fff; color: #222; font: 14px system-ui, sans-serif; cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .pill[aria-pressed="true"] { background: #1f2937; border-color: #1f2937; color: #fff; }
+    .rent-value { font-size: 14px; margin-bottom: 2px; }
+    .slider { position: relative; height: 36px; }
+    .slider .track { position: absolute; left: 12px; right: 12px; top: 50%; height: 4px; margin-top: -2px; background: #ddd; border-radius: 2px; }
+    .slider .fill { position: absolute; top: 0; bottom: 0; background: #1f2937; border-radius: 2px; }
+    .slider input[type="range"] {
+      position: absolute; left: 0; top: 0; width: 100%; height: 36px; margin: 0;
+      background: none; pointer-events: none; -webkit-appearance: none; appearance: none;
+    }
+    .slider input[type="range"]::-webkit-slider-runnable-track { background: transparent; }
+    .slider input[type="range"]::-moz-range-track { background: transparent; }
+    .slider input[type="range"]::-webkit-slider-thumb {
+      pointer-events: auto; -webkit-appearance: none; width: 26px; height: 26px; border-radius: 50%;
+      background: #fff; border: 2px solid #1f2937; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); cursor: pointer;
+    }
+    .slider input[type="range"]::-moz-range-thumb {
+      pointer-events: auto; width: 22px; height: 22px; border-radius: 50%;
+      background: #fff; border: 2px solid #1f2937; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); cursor: pointer;
+    }
+    .filters .footer { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+    .filters .count { color: #666; font-size: 12px; }
+    .filters .reset { border: none; background: none; color: #1a73e8; font: 14px system-ui, sans-serif; padding: 8px 0 8px 8px; cursor: pointer; }
 
     .legend div { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
     .legend span.swatch { width: 12px; height: 12px; border-radius: 50%; border: 1px solid #fff; box-shadow: 0 0 0 1px #888; }
@@ -204,33 +239,86 @@
       if (filterCount) filterCount.textContent = `Showing ${shown} of ${pins.length} pins`;
     }
 
+    // Rent slider stops: the first means "no minimum", the last "no maximum".
+    const RENT_STEPS = [1000, 5000, 10000, 15000, 20000, 25000, 30000, 40000, 50000,
+                        75000, 100000, 150000, 200000, 300000, 500000, 1000000];
+    const LAST_STEP = RENT_STEPS.length - 1;
+
     makeControl('bottomleft', () => {
       const el = L.DomUtil.create('details', 'panel filters');
       el.innerHTML = `
-        <summary>Filters</summary>
-        <div class="beds">
-          ${[0, 1, 2, 3, 4, 5, 6].map((n) => `<label><input type="checkbox" value="${n}" checked> ${n} bed</label>`).join('')}
-        </div>
-        <div class="rents">
-          <label for="f-min">Min ₹</label><input id="f-min" type="text" inputmode="numeric" placeholder="any">
-          <label for="f-max">Max ₹</label><input id="f-max" type="text" inputmode="numeric" placeholder="any">
-        </div>
-        <div class="count"></div>`;
+        <summary>Filters <span class="active" hidden>On</span></summary>
+        <div class="body">
+          <h2>Bedrooms</h2>
+          <div class="pills">
+            ${[0, 1, 2, 3, 4, 5, 6].map((n) =>
+              `<button type="button" class="pill" data-beds="${n}" aria-pressed="true">${n === 0 ? 'Studio' : n}</button>`).join('')}
+          </div>
+          <h2>Monthly rent</h2>
+          <div class="rent-value"></div>
+          <div class="slider">
+            <div class="track"><div class="fill"></div></div>
+            <input type="range" class="min" min="0" max="${LAST_STEP}" step="1" value="0" aria-label="Minimum rent">
+            <input type="range" class="max" min="0" max="${LAST_STEP}" step="1" value="${LAST_STEP}" aria-label="Maximum rent">
+          </div>
+          <div class="footer">
+            <span class="count"></span>
+            <button type="button" class="reset">Reset</button>
+          </div>
+        </div>`;
       filterCount = el.querySelector('.count');
+      const activeBadge = el.querySelector('.active');
+      const pills = [...el.querySelectorAll('.pill')];
+      const minRange = el.querySelector('.slider .min');
+      const maxRange = el.querySelector('.slider .max');
+      const fill = el.querySelector('.slider .fill');
+      const rentValue = el.querySelector('.rent-value');
 
-      el.querySelectorAll('.beds input').forEach((box) => box.addEventListener('change', () => {
-        box.checked ? filters.beds.add(Number(box.value)) : filters.beds.delete(Number(box.value));
+      function update() {
+        let lo = Number(minRange.value);
+        let hi = Number(maxRange.value);
+        if (lo > hi) { // thumbs can't cross
+          if (document.activeElement === minRange) { lo = hi; minRange.value = lo; } else { hi = lo; maxRange.value = hi; }
+        }
+        filters.min = lo === 0 ? null : RENT_STEPS[lo];
+        filters.max = hi === LAST_STEP ? null : RENT_STEPS[hi];
+
+        fill.style.left = `${(lo / LAST_STEP) * 100}%`;
+        fill.style.right = `${100 - (hi / LAST_STEP) * 100}%`;
+        // When both thumbs sit at the far right, keep the minimum on top so it can still be dragged left.
+        minRange.style.zIndex = lo === LAST_STEP ? 3 : 1;
+        maxRange.style.zIndex = 2;
+
+        const loText = filters.min === null ? null : rupees(filters.min);
+        const hiText = filters.max === null ? null : rupees(filters.max);
+        rentValue.textContent = !loText && !hiText ? 'Any rent'
+          : !hiText ? `${loText} and up`
+          : !loText ? `Up to ${hiText}`
+          : lo === hi ? loText
+          : `${loText} – ${hiText}`;
+        minRange.setAttribute('aria-valuetext', loText || 'No minimum');
+        maxRange.setAttribute('aria-valuetext', hiText || 'No maximum');
+
+        pills.forEach((p) => p.setAttribute('aria-pressed', filters.beds.has(Number(p.dataset.beds))));
+        activeBadge.hidden = filters.beds.size === 7 && filters.min === null && filters.max === null;
         applyFilters();
-      }));
-      for (const [id, key] of [['f-min', 'min'], ['f-max', 'max']]) {
-        const input = el.querySelector(`#${id}`);
-        formatRentAsTyped(input);
-        input.addEventListener('input', () => {
-          const value = parseRent(input.value);
-          filters[key] = value || null;
-          applyFilters();
-        });
       }
+
+      pills.forEach((pill) => pill.addEventListener('click', () => {
+        const n = Number(pill.dataset.beds);
+        filters.beds.has(n) ? filters.beds.delete(n) : filters.beds.add(n);
+        update();
+      }));
+      minRange.addEventListener('input', update);
+      maxRange.addEventListener('input', update);
+      el.querySelector('.reset').addEventListener('click', () => {
+        filters.beds = new Set([0, 1, 2, 3, 4, 5, 6]);
+        minRange.value = 0;
+        maxRange.value = LAST_STEP;
+        update();
+      });
+
+      update();
       return el;
     });
 
