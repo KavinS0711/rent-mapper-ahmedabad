@@ -7,6 +7,12 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <style>
     html, body, #map { height: 100%; margin: 0; }
+    #map { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+    .area-stats { font: 14px system-ui, sans-serif; }
+    .area-stats table { border-collapse: collapse; margin: 6px 0; }
+    .area-stats th, .area-stats td { padding: 2px 8px; text-align: right; }
+    .area-stats th:first-child, .area-stats td:first-child { text-align: left; }
+    .area-stats .note { color: #666; font-size: 12px; margin: 0; }
     #error, #notice {
       display: none;
       position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
@@ -66,7 +72,10 @@
       return `₹${Number(pin.rent).toLocaleString('en-IN')} · ${pin.bedrooms} bed`;
     }
 
+    const pins = [];
+
     function addMarker(pin) {
+      pins.push(pin);
       L.marker([pin.lat, pin.lng])
         .addTo(map)
         .bindTooltip(label(pin), { permanent: true, direction: 'top', offset: [-15, -12], className: 'pin-label' });
@@ -80,7 +89,87 @@
       data.forEach(addMarker);
     }
 
+    // ---- Tap and hold (or right-click): median rent within 1 km ----
+    const RADIUS_M = 1000;
+    const MIN_PINS = 3;
+    const HOLD_MS = 600;
+    const rupees = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+
+    function median(values) {
+      const s = [...values].sort((a, b) => a - b);
+      const mid = Math.floor(s.length / 2);
+      return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+    }
+
+    let radiusCircle = null;
+    function showAreaStats(latlng) {
+      const byBedrooms = new Map();
+      for (const pin of pins) {
+        if (latlng.distanceTo([pin.lat, pin.lng]) <= RADIUS_M) {
+          if (!byBedrooms.has(pin.bedrooms)) byBedrooms.set(pin.bedrooms, []);
+          byBedrooms.get(pin.bedrooms).push(Number(pin.rent));
+        }
+      }
+      const rows = [...byBedrooms.entries()]
+        .filter(([, rents]) => rents.length >= MIN_PINS)
+        .sort(([a], [b]) => a - b)
+        .map(([beds, rents]) => `<tr><td>${beds} bed</td><td>${rupees(median(rents))}</td><td>${rents.length}</td></tr>`)
+        .join('');
+
+      const body = rows
+        ? `<table><tr><th>Bedrooms</th><th>Median rent</th><th>Pins</th></tr>${rows}</table>`
+        : `<p>Not enough pins nearby to show a median.</p>`;
+
+      if (radiusCircle) radiusCircle.remove();
+      radiusCircle = L.circle(latlng, { radius: RADIUS_M, weight: 1, fillOpacity: 0.08 }).addTo(map);
+
+      L.popup()
+        .setLatLng(latlng)
+        .setContent(`<div class="area-stats"><strong>Within 1 km</strong>${body}<p class="note">Groups with fewer than ${MIN_PINS} pins are hidden.</p></div>`)
+        .openOn(map)
+        .on('remove', () => { if (radiusCircle) { radiusCircle.remove(); radiusCircle = null; } });
+    }
+
+    let holdTimer = null;
+    let holdStart = null;
+    let suppressClick = false;
+    const mapEl = map.getContainer();
+
+    mapEl.addEventListener('pointerdown', (e) => {
+      suppressClick = false; // a phone may never send the click that follows a long press
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.target.closest('.leaflet-popup, .leaflet-control')) return;
+      holdStart = { x: e.clientX, y: e.clientY };
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        suppressClick = true;
+        showAreaStats(map.mouseEventToLatLng(e));
+      }, HOLD_MS);
+    });
+    mapEl.addEventListener('pointermove', (e) => {
+      if (holdTimer && Math.hypot(e.clientX - holdStart.x, e.clientY - holdStart.y) > 10) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+    });
+    for (const type of ['pointerup', 'pointercancel']) {
+      mapEl.addEventListener(type, () => { clearTimeout(holdTimer); holdTimer = null; });
+    }
+
+    // Right-click on desktop; also stops the phone's own long-press menu.
+    map.on('contextmenu', (e) => {
+      e.originalEvent.preventDefault();
+      clearTimeout(holdTimer);
+      holdTimer = null;
+      if (!suppressClick) {
+        suppressClick = true;
+        showAreaStats(e.latlng);
+      }
+    });
+
     map.on('click', (e) => {
+      if (suppressClick) { suppressClick = false; return; }
       const pos = e.latlng.wrap();
       const lat = round3(pos.lat);
       const lng = round3(pos.lng);
