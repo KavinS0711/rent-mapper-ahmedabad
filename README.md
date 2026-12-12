@@ -4,6 +4,10 @@ A crowdsourced, anonymous map of monthly rents across Ahmedabad.
 
 **Live app:** [ahmedabad-rent.netlify.app](https://ahmedabad-rent.netlify.app)
 
+![Median rents within 1 km of a point in Navrangpura](docs/screenshot.jpg)
+
+*Shown with sample data.*
+
 ## Features
 
 - Tap the map to add a rent and bedroom count, with no account needed
