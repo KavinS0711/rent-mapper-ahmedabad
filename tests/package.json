@@ -1,0 +1,11 @@
+{
+  "name": "rent-map-tests",
+  "private": true,
+  "description": "Kept apart from the site, which has nothing to install or build.",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4"
+  }
+}

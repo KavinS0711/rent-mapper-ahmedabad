@@ -33,6 +33,18 @@ HTML, CSS and JavaScript, [Leaflet](https://leafletjs.com) with OpenStreetMap, [
 
 `seed.sql` adds test pins. Use it only on a test database.
 
+## Test it
+
+With Node.js 20 or later:
+
+```bash
+cd tests
+npm install
+npm test
+```
+
+The tests cover the page's logic and the database rules, including the pin limit and who can change what. The database tests run in a temporary in-memory Postgres and never connect to Supabase.
+
 ---
 
 Started from a [NextWork](https://nextwork.ai/projects/a2eafa1c-e6af-42cb-9f09-2cd05725076c) guided project.
